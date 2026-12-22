@@ -1,18 +1,20 @@
 # ConeCheck
 
+> **Disclaimer**: This was mostly made with Claude Code.
+
 A phone web app for checking second-hand speakers. It plays test sounds through the speaker, records them with the phone's microphone and compares the two. Works offline once loaded. Recordings never leave the phone.
 
 ## What it checks
 
-| Test | Finds |
-| --- | --- |
-| Frequency sweep | Worn or dead tweeter, silent driver, weak bass, distortion, left/right mismatch |
-| Crackle hunt | Crackles, rubbing voice coil, rattles, cut-outs. Suspicious results are played twice, so a single cough is not counted |
-| Loudness steps | Drivers or amplifiers that cannot keep up |
-| Idle noise | Mains hum |
-| Left and right, wiring phase | Swapped channels, mono sound, reversed wiring |
-| Music match | How closely a recording follows the original over time |
-| Look and touch | Torn surrounds, dented domes, noisy knobs, burnt smell and more |
+| Test                         | Finds                                                                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Frequency sweep              | Worn or dead tweeter, silent driver, weak bass, distortion, left/right mismatch                                        |
+| Crackle hunt                 | Crackles, rubbing voice coil, rattles, cut-outs. Suspicious results are played twice, so a single cough is not counted |
+| Loudness steps               | Drivers or amplifiers that cannot keep up                                                                              |
+| Idle noise                   | Mains hum                                                                                                              |
+| Left and right, wiring phase | Swapped channels, mono sound, reversed wiring                                                                          |
+| Music match                  | How closely a recording follows the original over time                                                                 |
+| Look and touch               | Torn surrounds, dented domes, noisy knobs, burnt smell and more                                                        |
 
 ## Put it on your phone
 
