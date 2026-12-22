@@ -1,4 +1,4 @@
-# ConeCheck
+# 🔊 ConeCheck
 
 > **Disclaimer**: This was mostly made with Claude Code.
 
