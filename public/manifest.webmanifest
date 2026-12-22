@@ -1,0 +1,14 @@
+{
+  "name": "ConeCheck",
+  "short_name": "ConeCheck",
+  "description": "Plays test sounds through a speaker, records them and looks for faults.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101315",
+  "theme_color": "#101315",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
