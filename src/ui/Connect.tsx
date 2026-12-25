@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Meter, Rig } from '../audio/rig.ts'
+import type { Rig } from '../audio/rig.ts'
 import { WebRig, micErrorText } from '../audio/webRig.ts'
-import { pinkNoise } from '../dsp/signals.ts'
+import type { Reading } from '../engine/calibration.ts'
 import { PROFILES } from '../engine/profiles.ts'
+import { LevelCheck } from './LevelCheck.tsx'
 import { Page } from './Page.tsx'
-import { Placement } from './Placement.tsx'
 import type { SetupValues } from './Setup.tsx'
 
 interface Props {
@@ -12,13 +12,10 @@ interface Props {
   onCancel: () => void
   /** Called with null when the current rig must be released before opening another. */
   onRig: (rig: Rig | null) => void
-  onDone: (rig: Rig) => void
+  onDone: (rig: Rig, reading: Reading, ambient: Float32Array) => void
 }
 
-type Stage = 'intro' | 'opening' | 'room' | 'volume'
-
-const NEEDED_DB = 25
-const TOO_LOUD = 0.7
+type Stage = 'intro' | 'opening' | 'level'
 
 export function Connect({ setup, onCancel, onRig, onDone }: Props) {
   const profile = PROFILES[setup.kind]
@@ -26,9 +23,6 @@ export function Connect({ setup, onCancel, onRig, onDone }: Props) {
   const [rig, setRig] = useState<Rig | null>(null)
   const [error, setError] = useState('')
   const [wrongOutput, setWrongOutput] = useState(false)
-  const [room, setRoom] = useState(-60)
-  const [meter, setMeter] = useState<Meter>({ level: -90, peak: 0 })
-  const holdPeak = useRef(0)
   const alive = useRef(true)
 
   useEffect(() => {
@@ -51,53 +45,16 @@ export function Connect({ setup, onCancel, onRig, onDone }: Props) {
       }
       onRig(r)
       setRig(r)
-      setStage('room')
+      setStage('level')
     } catch (err) {
       setError(micErrorText(err))
       setStage('intro')
     }
   }
 
-  useEffect(() => {
-    if (!rig || stage !== 'room') return
-    const seen: number[] = []
-    const started = performance.now()
-    rig.onMeter((m) => {
-      // Skip the first moments: the mic settles and the tap itself makes a sound.
-      if (performance.now() - started > 900) seen.push(m.level)
-    })
-    const t = setTimeout(() => {
-      seen.sort((a, b) => a - b)
-      setRoom(seen[Math.floor(seen.length / 2)] ?? -60)
-      setStage('volume')
-    }, 2900)
-    return () => {
-      clearTimeout(t)
-      rig.onMeter(null)
-    }
-  }, [rig, stage])
-
-  useEffect(() => {
-    if (!rig || stage !== 'volume') return
-    const noise = pinkNoise(4, rig.sampleRate, 0.5)
-    rig.startLoop(noise, profile.stereo ? new Float32Array(noise.length) : noise)
-    rig.onMeter((m) => {
-      holdPeak.current = Math.max(m.peak, holdPeak.current * 0.97)
-      setMeter({ level: m.level, peak: holdPeak.current })
-    })
-    return () => {
-      rig.onMeter(null)
-      rig.stopLoop()
-    }
-  }, [rig, stage, profile])
-
-  const above = meter.level - room
-  const tooLoud = meter.peak > TOO_LOUD
-  const ready = above >= NEEDED_DB && !tooLoud
   const callQuality = rig !== null && rig.sampleRate < 32000
-  const target = profile.stereo ? 'left speaker' : 'speaker'
 
-  if (stage === 'intro' || stage === 'opening') {
+  if (!rig || stage !== 'level') {
     return (
       <Page title="Connect" onClose={onCancel}
         footer={<button type="button" className="primary wide" disabled={stage === 'opening'} onClick={() => void open()}>
@@ -117,36 +74,9 @@ export function Connect({ setup, onCancel, onRig, onDone }: Props) {
     )
   }
 
-  if (stage === 'room') {
-    return (
-      <Page title="Listening to the room" onClose={onCancel}>
-        <Placement position={profile.stereo ? 'left' : 'front'} />
-        <p className="lead">Keep quiet for three seconds.</p>
-      </Page>
-    )
-  }
-
-  const message = tooLoud ? 'Too loud for the microphone. Turn it down.'
-    : ready ? 'Good level. Leave the volume alone from now on.'
-      : above > 12 ? 'A bit louder.' : 'Slowly raise the volume.'
-
   return (
-    <Page title="Set the volume" onClose={onCancel}
-      footer={<button type="button" className="primary wide" onClick={() => rig && onDone(rig)}>{ready ? 'Continue' : 'Continue anyway'}</button>}>
-      <Placement position={profile.stereo ? 'left' : 'front'} />
-      <p className="lead">
-        {setup.twoPhones ? 'On the other phone, play “Volume noise”. ' : ''}
-        Hold the phone about {profile.distance} from the {target}, bottom edge towards it, level with the tweeter.
-      </p>
-      <div className="meter" role="meter" aria-label="Sound level above room noise" aria-valuemin={0} aria-valuemax={50} aria-valuenow={Math.round(Math.max(0, Math.min(50, above)))}>
-        <div className={tooLoud ? 'fill hot' : ready ? 'fill good' : 'fill'} style={{ width: `${Math.max(0, Math.min(100, above * 2))}%` }} />
-        <div className="mark" style={{ left: `${NEEDED_DB * 2}%` }} />
-      </div>
-      <p className="meter-text" role="status">{message}</p>
-      <p className="note">
-        Aim for a loud conversation, never painful. {above < NEEDED_DB && 'If you cannot reach the mark, move closer or find a quieter room.'}
-      </p>
-
+    <LevelCheck rig={rig} profile={profile} position={profile.stereo ? 'left' : 'front'} target={null}
+      title="Set the volume" onCancel={onCancel} onDone={(reading, ambient) => onDone(rig, reading, ambient)}>
       {callQuality && <p className="alert">The phone switched to Bluetooth call quality, which hides the treble. Use a cable or two phones instead.</p>}
 
       {!setup.twoPhones && (
@@ -157,7 +87,7 @@ export function Connect({ setup, onCancel, onRig, onDone }: Props) {
           <button type="button" onClick={() => { setWrongOutput(true); void open() }}>No, it comes from the phone</button>
         </section>
       )}
-      <p className="note">Microphone: {rig?.micLabel || 'default'}, {Math.round((rig?.sampleRate ?? 0) / 100) / 10} kHz</p>
-    </Page>
+      <p className="note">Microphone: {rig.micLabel || 'default'}, {Math.round(rig.sampleRate / 100) / 10} kHz</p>
+    </LevelCheck>
   )
 }

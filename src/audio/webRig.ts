@@ -1,3 +1,4 @@
+import { rumbleFactor } from '../dsp/analysis.ts'
 import type { Stimulus } from '../dsp/signals.ts'
 import { AbortedError } from './rig.ts'
 import type { Meter, Rig, RunOptions } from './rig.ts'
@@ -8,8 +9,41 @@ interface AudioSessionLike {
 
 const audioSession = () => (navigator as Navigator & { audioSession?: AudioSessionLike }).audioSession
 
-/** Two-phone mode: time allowed for pressing play on the other phone. */
-export const RECORDER_SLACK = 12
+const INTERRUPTED = 'Recording was interrupted, for example by a call, a locked screen or a lost connection. Run this step again.'
+
+/** Keeps the screen on until the returned function is called. */
+function keepAwake(): () => void {
+  let lock: WakeLockSentinel | null = null
+  let done = false
+  const ask = async () => {
+    if (document.visibilityState !== 'visible') return
+    try {
+      lock = (await navigator.wakeLock?.request('screen')) ?? null
+      if (done) void lock?.release()
+    } catch {
+      // Battery saver can refuse this. The test still works while the screen is on.
+    }
+  }
+  document.addEventListener('visibilitychange', ask)
+  void ask()
+  return () => {
+    done = true
+    document.removeEventListener('visibilitychange', ask)
+    void lock?.release()
+  }
+}
+
+/** Inaudible noise: stops Bluetooth links sleeping and cutting off the start of a test. */
+function keepLinkOpen(ctx: AudioContext): void {
+  const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+  const data = buf.getChannelData(0)
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 1e-4
+  const src = ctx.createBufferSource()
+  src.buffer = buf
+  src.loop = true
+  src.connect(ctx.destination)
+  src.start()
+}
 
 const HEADSET_MIC = /bluetooth|airpod|headset|hands-?free|buds|headphone/i
 const PHONE_MIC = /iphone|ipad|built-?in|internal|speakerphone|phone mic|macbook/i
@@ -58,7 +92,7 @@ export class WebRig implements Rig {
   readonly kind: 'device' | 'recorder'
   readonly sampleRate: number
   readonly micLabel: string
-  readonly maxDelay: number
+  readonly maxDelay = 1.1
   private ctx: AudioContext
   private stream: MediaStream
   private node: AudioWorkletNode
@@ -66,7 +100,7 @@ export class WebRig implements Rig {
   private sink: ((block: Float32Array, start: number) => void) | null = null
   private meter: ((m: Meter) => void) | null = null
   private meterState = { x: 0, y: 0, pow: 0 }
-  private wake: WakeLockSentinel | null = null
+  private letSleep: () => void
 
   private constructor(ctx: AudioContext, stream: MediaStream, node: AudioWorkletNode, kind: 'device' | 'recorder') {
     this.ctx = ctx
@@ -75,13 +109,11 @@ export class WebRig implements Rig {
     this.kind = kind
     this.sampleRate = ctx.sampleRate
     this.micLabel = stream.getAudioTracks()[0].label
-    this.maxDelay = kind === 'recorder' ? RECORDER_SLACK : 1.1
     node.port.onmessage = (e: MessageEvent<{ block: Float32Array; start: number }>) => {
       this.sink?.(e.data.block, e.data.start)
       if (this.meter) this.updateMeter(e.data.block)
     }
-    document.addEventListener('visibilitychange', this.keepAwake)
-    void this.keepAwake()
+    this.letSleep = keepAwake()
   }
 
   static async create(kind: 'device' | 'recorder'): Promise<WebRig> {
@@ -101,7 +133,7 @@ export class WebRig implements Rig {
       ctx.createMediaStreamSource(stream).connect(node)
       // The node is silent, but some browsers only run nodes that reach the output.
       node.connect(ctx.destination)
-      if (kind === 'device') WebRig.keepLinkOpen(ctx)
+      if (kind === 'device') keepLinkOpen(ctx)
       return new WebRig(ctx, stream, node, kind)
     } catch (err) {
       stream.getTracks().forEach((t) => t.stop())
@@ -111,30 +143,13 @@ export class WebRig implements Rig {
     }
   }
 
-  /** Inaudible noise: stops Bluetooth links sleeping and cutting off the start of a test. */
-  private static keepLinkOpen(ctx: AudioContext): void {
-    const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
-    const data = buf.getChannelData(0)
-    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 1e-4
-    const src = ctx.createBufferSource()
-    src.buffer = buf
-    src.loop = true
-    src.connect(ctx.destination)
-    src.start()
-  }
-
-  private keepAwake = async () => {
-    if (document.visibilityState !== 'visible') return
-    try {
-      this.wake = (await navigator.wakeLock?.request('screen')) ?? null
-    } catch {
-      // Battery saver can refuse this. The test still works while the screen is on.
-    }
+  get alive(): boolean {
+    return this.ctx.state !== 'closed' && this.stream.getAudioTracks()[0].readyState === 'live'
   }
 
   private updateMeter(block: Float32Array): void {
     const m = this.meterState
-    const k = 1 - (2 * Math.PI * 150) / this.sampleRate
+    const k = rumbleFactor(this.sampleRate)
     let pow = 0
     let peak = 0
     for (const v of block) {
@@ -177,11 +192,10 @@ export class WebRig implements Rig {
     if (signal?.aborted) throw new AbortedError()
     this.stopLoop()
     if (this.ctx.state !== 'running') await this.ctx.resume()
+    if (signal?.aborted) throw new AbortedError()
     const t0 = this.ctx.currentTime + 0.3
     const first = Math.round(t0 * this.sampleRate)
-    // The idle recording has no chirp to wait for, so it needs no slack.
-    const slack = this.kind === 'recorder' && stim.markerAt > 0 ? RECORDER_SLACK : 0
-    const total = stim.l.length + Math.floor(slack * this.sampleRate)
+    const total = stim.l.length
     const out = new Float32Array(total)
     const src = this.kind === 'device' ? this.play(stim.l, stim.r, t0) : null
 
@@ -197,10 +211,7 @@ export class WebRig implements Rig {
       }
       const onAbort = () => finish(new AbortedError())
       const watchdog = setInterval(() => {
-        const ended = this.stream.getAudioTracks()[0].readyState === 'ended'
-        if (ended || performance.now() - lastBlock > 3000) {
-          finish(new Error('Recording was interrupted, for example by a call, a locked screen or a lost connection. Run this step again.'))
-        }
+        if (!this.alive || performance.now() - lastBlock > 3000) finish(new Error(INTERRUPTED))
       }, 500)
       signal?.addEventListener('abort', onAbort)
       this.sink = (block, start) => {
@@ -213,11 +224,36 @@ export class WebRig implements Rig {
     })
   }
 
+  listen(onBlock: (block: Float32Array) => void, onError: (err: Error) => void): () => void {
+    this.stopLoop()
+    if (this.ctx.state !== 'running') void this.ctx.resume()
+    let lastBlock = performance.now()
+    let next = -1
+    const stop = () => {
+      clearInterval(watchdog)
+      if (this.sink === sink) this.sink = null
+    }
+    // Longer than in run(), because analysis can hold up the blocks that wait behind it.
+    const watchdog = setInterval(() => {
+      if (this.alive && performance.now() - lastBlock < 8000) return
+      stop()
+      onError(new Error(INTERRUPTED))
+    }, 500)
+    const sink = (block: Float32Array, start: number) => {
+      lastBlock = performance.now()
+      // Fill any lost blocks with silence, so the timing of a test stays right.
+      if (next >= 0 && start > next) onBlock(new Float32Array(Math.min(start - next, this.sampleRate * 5)))
+      next = start + block.length
+      onBlock(block)
+    }
+    this.sink = sink
+    return stop
+  }
+
   close(): void {
     this.stopLoop()
     this.meter = null
-    document.removeEventListener('visibilitychange', this.keepAwake)
-    void this.wake?.release()
+    this.letSleep()
     this.stream.getTracks().forEach((t) => t.stop())
     this.node.disconnect()
     void this.ctx.close()
@@ -230,12 +266,14 @@ export class WebRig implements Rig {
 export class Player {
   readonly ctx: AudioContext
   private src: AudioBufferSourceNode | null = null
+  private letSleep = keepAwake()
 
   constructor() {
     const session = audioSession()
     if (session) session.type = 'playback'
     this.ctx = new AudioContext()
     void this.ctx.resume()
+    keepLinkOpen(this.ctx)
   }
 
   play(l: Float32Array, r: Float32Array, loop: boolean, onEnd: () => void): void {
@@ -265,6 +303,7 @@ export class Player {
 
   close(): void {
     this.stop()
+    this.letSleep()
     void this.ctx.close()
     const session = audioSession()
     if (session) session.type = 'auto'

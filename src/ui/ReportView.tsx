@@ -12,6 +12,8 @@ interface Props {
   others: Report[]
   storageFailed: boolean
   onClose: () => void
+  /** Set while the session behind this report is still open. */
+  onRepeat?: () => void
   onDelete: () => void
 }
 
@@ -24,7 +26,7 @@ const ADVICE: Record<Status, string> = {
 
 const NAME = { left: 'Left', right: 'Right', front: 'This speaker' }
 
-export function ReportView({ report, others, storageFailed, onClose, onDelete }: Props) {
+export function ReportView({ report, others, storageFailed, onClose, onRepeat, onDelete }: Props) {
   const [compareId, setCompareId] = useState('')
   const [shared, setShared] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -54,7 +56,8 @@ export function ReportView({ report, others, storageFailed, onClose, onDelete }:
   const groups: [string, Status[]][] = [['Needs attention', ['fail', 'warn']], ['No result', ['unknown']], ['Passed', ['pass']]]
 
   return (
-    <Page title={report.name} onClose={onClose} closeLabel="Close">
+    <Page title={report.name} onClose={onClose} closeLabel="Close"
+      footer={onRepeat && <button type="button" className="wide" onClick={onRepeat}>Run or repeat a test</button>}>
       <section className={`verdict ${report.status}`}>
         <StatusIcon status={report.status} size={36} />
         <div>

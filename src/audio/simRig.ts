@@ -39,6 +39,7 @@ export class SimRig implements Rig {
   readonly sampleRate: number
   readonly micLabel = 'Simulated microphone'
   readonly maxDelay = 1.1
+  readonly alive = true
   private setup: SimSetup
   private speed: number
   private rand = rng(99)

@@ -152,6 +152,22 @@ function bandNoise(lo: number, hi: number, seconds: number, sr: number, amp: num
   return out
 }
 
+/** The noise used to set and compare levels. */
+export const levelNoise = (sr: number) => pinkNoise(4, sr, 0.5)
+
+/** Silence at the start of a level check, long enough to read the room. */
+export const CHECK_SILENCE = 2.2
+const CHECK_NOISE = 6
+
+/** Silence, then steady noise. Two-phone mode uses it in place of the endless loop. */
+export function levelCheckStimulus(sr: number, ch: Channel): Stimulus {
+  const quiet = Math.floor(CHECK_SILENCE * sr)
+  const noise = levelNoise(sr)
+  const x = new Float32Array(quiet + Math.floor(CHECK_NOISE * sr))
+  for (let i = quiet; i < x.length; i++) x[i] = noise[(i - quiet) % noise.length]
+  return toChannel(x, sr, ch)
+}
+
 export const CHANNEL_SLOT = 0.8
 
 /** Left alone, then right alone. */
@@ -183,9 +199,9 @@ export function polarityStimulus(sr: number): Stimulus {
   return assemble(l, r, sr, 'L')
 }
 
-/** Silence in the shape of a stimulus, used to record the idle speaker. */
-export function idleStimulus(sr: number): Stimulus {
-  const n = Math.floor(4 * sr)
+/** Silence in the shape of a stimulus, used to record the idle speaker or the room. */
+export function idleStimulus(sr: number, seconds = 4): Stimulus {
+  const n = Math.floor(seconds * sr)
   return { l: new Float32Array(n), r: new Float32Array(n), sr, markerAt: 0, bodyAt: 0, bodyLength: n }
 }
 

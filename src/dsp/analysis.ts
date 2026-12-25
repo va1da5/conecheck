@@ -35,6 +35,25 @@ export function locate(rec: Samples, stim: Stimulus, maxDelay = Infinity): Align
   return { delay: best - stim.markerAt, confidence: Math.abs(c[best]) / (1.48 * median(mags) + 1e-9) }
 }
 
+// ---------- plain level ----------
+
+/** One step of the level meter's rumble filter, shared with the live meter. */
+export const rumbleFactor = (sr: number) => 1 - (2 * Math.PI * 150) / sr
+
+/** Level in dBFS with low rumble removed, the same reading the live meter gives. */
+export function meterLevel(rec: Samples, sr: number): number {
+  const k = rumbleFactor(sr)
+  let x = 0
+  let y = 0
+  let pow = 0
+  for (const v of rec) {
+    y = k * (y + v - x)
+    x = v
+    pow += y * y
+  }
+  return dbPow(pow / Math.max(1, rec.length))
+}
+
 // ---------- idle noise ----------
 
 export interface IdleResult {

@@ -42,6 +42,17 @@ The project name is in `wrangler.jsonc`, the Node version in `.node-version`, an
 - Some phones, iPhones above all, may move sound to their own loudspeaker when the microphone starts. The app asks about this. If it cannot be fixed, use two phones: one plays, the other records.
 - Do not change the volume or distance between the left and right speaker.
 
+## Running tests
+
+- Tests are listed by phone position. Run a whole position in a row, or tap one test to run or repeat it.
+- The result page has “Run or repeat a test”, which updates the same report. This works until you close the result.
+- Every time the phone moves, a level check measures the room and compares the level with the first speaker. If the second speaker stays quieter at the same distance, continue: the difference goes in the report.
+- If you change the volume, tap “I changed the volume” so levels are measured afresh.
+
+### Two phones
+
+The phones have no link except the sound. Each test starts with a chirp and four beeps that name it, and ends with a falling chirp, so the recording phone knows what it hears and when to stop. Choose the same speaker type on both, tap Start on the recording phone, then play “all tests” for that position on the other. Both phones need the same version of the app.
+
 ## Limits
 
 A phone microphone is not calibrated. Differences between two speakers, crackles and dead drivers are reliable signs. Exact frequency response is not. The pass and fail limits, in `src/engine/verdict.ts`, were tuned on simulated speakers, so try the app on a speaker you know is good first.
@@ -50,4 +61,4 @@ A phone microphone is not calibrated. Differences between two speakers, crackles
 
 - `pnpm dev` runs it on localhost, where the microphone is allowed.
 - `pnpm test` checks detection against simulated faulty speakers. `pnpm lint` and `pnpm build` check the code.
-- `src/dsp` signal generation and analysis, `src/audio` playback and recording, `src/engine` test steps and verdicts, `src/ui` screens.
+- `src/dsp` signal generation, cues and analysis, `src/audio` playback and recording, `src/engine` test steps, calibration and verdicts, `src/ui` screens.
